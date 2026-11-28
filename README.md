@@ -16,7 +16,20 @@ FactQL also runs this server for you at:
 https://api.factql.ai/mcp
 ```
 
-Add it as a remote (Streamable HTTP) MCP server in Claude (Settings → Connectors → Add custom connector; works on web, desktop and mobile), Claude Code (`claude mcp add --transport http factql https://api.factql.ai/mcp`), Cursor, VS Code, or any app that supports remote MCP. The app opens a FactQL sign-in page; click **Allow** and its questions run as you. Disconnect under Settings → Connected apps on factql.ai. Apps that can't sign in can send an API key as `Authorization: Bearer fl_live_...` instead.
+Add it to Cursor or VS Code in one click:
+
+<a href="https://cursor.com/install-mcp?name=factql&config=eyJ1cmwiOiJodHRwczovL2FwaS5mYWN0cWwuYWkvbWNwIn0%3D"><img src="https://cursor.com/deeplink/mcp-install-dark.png" alt="Add FactQL to Cursor" height="32"></a>
+<a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522factql%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fapi.factql.ai%252Fmcp%2522%257D"><img src="https://img.shields.io/badge/Add_to_VS_Code-0098FF?style=flat" alt="Add FactQL to VS Code" height="32"></a>
+
+In Claude Code, run this, then `/mcp` to sign in:
+
+```bash
+claude mcp add --transport http factql https://api.factql.ai/mcp
+```
+
+In Claude (Settings → Connectors → Add custom connector; works on web, desktop and mobile) or any other app that supports remote (Streamable HTTP) MCP servers, add the address above.
+
+The app opens a FactQL sign-in page; click **Allow** and its questions run as you. Disconnect under Settings → Connected apps on factql.ai. Apps that can't sign in can send an API key as `Authorization: Bearer fl_live_...` instead.
 
 Setup for each app: [docs.factql.ai/guides/mcp](https://docs.factql.ai/guides/mcp/).
 
