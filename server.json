@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.factql/factql-mcp",
   "title": "FactQL",
-  "description": "Ask plain-English questions of your database: answers, the SQL that ran, and the rows.",
+  "description": "Ask plain-English questions of your database: answers, the query that ran, and the rows.",
   "websiteUrl": "https://factql.ai",
   "repository": {
     "url": "https://github.com/factql/factql-mcp",
     "source": "github"
   },
-  "version": "0.1.6",
+  "version": "0.1.7",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "factql-mcp",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
