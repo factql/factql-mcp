@@ -2,7 +2,7 @@
 
 Ask your database questions in plain English from Claude, Claude Code, Cursor, VS Code or any MCP client.
 
-Each answer comes with the SQL that ran and the rows it returned, so you can check the number. Works with Postgres, MySQL, DuckDB, uploaded CSV and XLSX files, and PDFs.
+Each answer comes with the query that ran and the rows it returned, so you can check the number. Works with Postgres, MySQL, DuckDB, uploaded CSV and XLSX files, and PDFs.
 
 Built for developers putting AI near real data: AI apps, agents and internal tools that can't afford a confident wrong number.
 
@@ -81,7 +81,7 @@ claude mcp add factql -e FACTQL_API_KEY=fl_live_... -- uvx factql-mcp
 ## Tools
 
 - `whoami()` — the tenant, plan, and workspaces this key can query, and `has_data`: whether anything is connected yet.
-- `ask(question, workspace_id?, locale?)` — the answer, the SQL that ran, and up to 50 rows. A `needs_clarification` result means the question was too vague; ask the user and call again with the detail. A `declined` result means FactQL couldn't verify an answer and gave none rather than guess; the `reason` says why. An `error` result is a real failure, also with a `reason`. `locale` is `en-GB` or `en-US`.
+- `ask(question, workspace_id?, locale?)` — the answer, the query that ran, and up to 50 rows. A `needs_clarification` result means the question was too vague; ask the user and call again with the detail. A `declined` result means FactQL couldn't verify an answer and gave none rather than guess; the `reason` says why. An `error` result is a real failure, also with a `reason`. `locale` is `en-GB` or `en-US`.
 
 When FactQL can't answer yet, `ask` returns one of these, with a `message` saying what to do next:
 

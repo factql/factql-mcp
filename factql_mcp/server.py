@@ -238,7 +238,7 @@ async def ask(
 ) -> dict[str, Any]:
     """Ask a plain-English question about the connected data.
 
-    Returns the answer, the SQL that was run (when any), and up to 50 rows.
+    Returns the answer, the query that ran (when any), and up to 50 rows.
     `workspace_id` scopes the question when the tenant uses workspaces
     (see `whoami`); `locale` is "en-GB" or "en-US" for the answer's wording.
     A `needs_clarification` result means the question was too vague: ask the
