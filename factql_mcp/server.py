@@ -63,6 +63,39 @@ _PASS_THROUGH = (
     "error",
     "detail",
 )
+TABLE_CAP = 100
+
+
+def _pick(d: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: d[k] for k in keys if d.get(k)} if isinstance(d, dict) else {}
+
+
+def _catalog(payload: dict[str, Any]) -> dict[str, Any]:
+    """The table list, or one table's columns, from a "what tables" answer.
+    Without it a client hears "You have 19 table(s)" and no names."""
+    out: dict[str, Any] = {}
+    tables = payload.get("tables")
+    if isinstance(tables, list):
+        out["tables"] = [
+            _pick(t, ("name", "business_name", "summary")) for t in tables[:TABLE_CAP]
+        ]
+        if len(tables) > TABLE_CAP:
+            out["note"] = f"Showing the first {TABLE_CAP} of {len(tables)} tables."
+    table = payload.get("table")
+    if isinstance(table, dict):
+        detail = _pick(
+            table, ("name", "business_name", "summary", "grain", "primary_key")
+        )
+        detail["columns"] = [
+            _pick(c, ("name", "data_type", "business_title", "description"))
+            for c in table.get("columns") or []
+        ]
+        joins = [_pick(j, ("view", "join_key")) for j in table.get("joins_to") or []]
+        if joins:
+            detail["joins_to"] = joins
+        out["table"] = detail
+    return out
+
 
 server = MCPServer(
     "factql",
@@ -167,6 +200,7 @@ def shape_answer(payload: dict[str, Any]) -> dict[str, Any]:
             return {"result": "declined", "reason": reason, "note": DECLINED_NOTE}
         return {"result": "error", "reason": reason, "note": ERROR_NOTE}
     out = {k: payload[k] for k in _PASS_THROUGH if payload.get(k) is not None}
+    out.update(_catalog(payload))
     data = payload.get("data") or {}
     rows = data.get("rows") or []
     if rows or data.get("columns"):

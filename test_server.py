@@ -53,6 +53,29 @@ def test_shape_answer_keeps_a_real_failure_apart_from_a_decline():
     assert "do not supply a figure" in out["note"]
 
 
+def test_shape_answer_keeps_table_names_and_columns():
+    tables = [{"name": f"t{i}", "summary": "s", "embedded": True} for i in range(105)]
+    listed = shape_answer({"type": "catalog", "result": "success", "tables": tables})
+    assert listed["tables"][0] == {"name": "t0", "summary": "s"}
+    assert len(listed["tables"]) == srv.TABLE_CAP and "105 tables" in listed["note"]
+    detail = shape_answer(
+        {
+            "type": "catalog_table_detail",
+            "result": "success",
+            "table": {
+                "name": "film",
+                "columns": [
+                    {"name": "rating", "data_type": "text", "sample_values": ["PG"]}
+                ],
+            },
+        }
+    )
+    assert detail["table"] == {
+        "name": "film",
+        "columns": [{"name": "rating", "data_type": "text"}],
+    }
+
+
 def test_slow_ask_sends_progress_then_the_answer(monkeypatch):
     import asyncio
 
