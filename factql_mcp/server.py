@@ -18,11 +18,13 @@ import asyncio
 import contextlib
 import getpass
 import os
+import re
 from typing import Any
 
 import httpx
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
+from mcp.types import ToolAnnotations
 
 BASE_URL = os.environ.get("FACTQL_BASE_URL", "https://api.factql.ai").rstrip("/")
 ROW_CAP = 50
@@ -102,7 +104,8 @@ server = MCPServer(
     instructions=(
         "Ask plain-English questions about the connected business data. Call "
         "`whoami` first when the tenant may use workspaces, then pass the "
-        "workspace_id to `ask`. Each `ask` is stateless: restate the subject in "
+        "workspace_id to `ask`. Call `list_tables` to see which tables and "
+        "columns there are. Each `ask` is stateless: restate the subject in "
         "follow-up questions."
     ),
 )
@@ -212,7 +215,23 @@ def shape_answer(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@server.tool()
+def _read_only(title: str) -> dict[str, Any]:
+    """The labels a client shows before it runs a tool, and app directories
+    require: a title, and that the tool only reads. True of every tool here
+    (FactQL runs read-only queries), and none reaches beyond the key's own
+    FactQL data."""
+    return {
+        "title": title,
+        "annotations": ToolAnnotations(
+            title=title,
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
+    }
+
+
+@server.tool(**_read_only("Account and workspaces"))
 def whoami() -> dict[str, Any]:
     """What this API key can see: tenant, plan, and the workspaces it may query.
 
@@ -229,7 +248,31 @@ def whoami() -> dict[str, Any]:
     return out
 
 
-@server.tool()
+async def _answer(
+    ctx: Context,
+    question: str,
+    workspace_id: str | None = None,
+    locale: str | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Put one question to ``POST /query``. Returns ``(payload, None)``, or
+    ``(None, result)`` when there is nothing to shape: a setup state or an
+    HTTP error."""
+    body: dict[str, Any] = {"q": question}
+    ws = workspace_id or os.environ.get("FACTQL_WORKSPACE_ID")
+    if ws:
+        body["workspace_id"] = ws
+    if locale:
+        body["locale"] = locale
+    res = await _with_progress(ctx, _post_query(body))
+    special = explain(res)
+    if special:
+        return None, special
+    if not res.is_success:
+        return None, _error(res)
+    return res.json(), None
+
+
+@server.tool(**_read_only("Ask a question"))
 async def ask(
     question: str,
     ctx: Context,
@@ -247,20 +290,92 @@ async def ask(
     and don't invent a figure. A `no_data`, `schema_not_ready`,
     `email_unverified` or `limit_reached` result means FactQL can't answer
     yet: tell the user the `message`, which says what to do next."""
-    body: dict[str, Any] = {"q": question}
-    ws = workspace_id or os.environ.get("FACTQL_WORKSPACE_ID")
-    if ws:
-        body["workspace_id"] = ws
-    if locale:
-        body["locale"] = locale
-    res = await _with_progress(ctx, _post_query(body))
-    special = explain(res)
-    if special:
-        return special
-    if not res.is_success:
-        return _error(res)
-    payload = res.json()
+    payload, early = await _answer(ctx, question, workspace_id, locale)
+    if early is not None:
+        return early
     return shape_answer(payload) if isinstance(payload, dict) else {"answer": payload}
+
+
+# `list_tables` asks FactQL one of these two questions. Rules, not a model,
+# recognise them there, so the catalogue comes back without a model writing
+# it. Same questions as the hosted server.
+LIST_TABLES_Q = "What tables are available?"
+TABLE_COLUMNS_Q = "What columns are in {}?"
+# The names the catalogue can look up: `orders`, `public.orders`, `db.public.orders`.
+_TABLE_NAME = re.compile(r"[A-Za-z_]\w{0,127}(?:\.[A-Za-z_]\w{0,127}){0,2}")
+_CATALOG_TYPES = ("catalog", "catalog_table_detail")
+NO_TABLES = (
+    "No tables are ready to ask about here yet. Data that was only just "
+    "connected can take a minute or two to prepare."
+)
+NOT_CATALOG = "FactQL did not return the table list for this request."
+
+
+@server.tool(**_read_only("List tables"))
+async def list_tables(
+    ctx: Context,
+    workspace_id: str | None = None,
+    table: str | None = None,
+) -> dict[str, Any]:
+    """The tables you can ask about, or one table's columns.
+
+    Call it before `ask` when you don't know what data there is. With no
+    `table` it returns each table's name, business name and summary (the
+    first 100). With `table`, a name from that list, it returns that table's
+    columns, grain, primary key and joins. `workspace_id` scopes it as it
+    does for `ask` (see `whoami`). Only data this key is allowed to query is
+    listed. A `not_found` result means there is no such table: call it again
+    with no `table` to see the names. A `no_data`, `schema_not_ready`,
+    `email_unverified` or `limit_reached` result means FactQL can't answer
+    yet: tell the user the `message`, which says what to do next."""
+    # It is a question to FactQL like any other: the key's own access rules
+    # apply, and it counts as one question against the key's limits.
+    name = (table or "").strip()
+    if name and not _TABLE_NAME.fullmatch(name):
+        return {
+            "result": "not_found",
+            "message": (
+                "`table` must be a name from `list_tables`, such as `orders` "
+                "or `public.orders`."
+            ),
+        }
+    # Only the name's last part goes into the question: FactQL matches a
+    # stored `public.orders` by `orders`.
+    question = (
+        TABLE_COLUMNS_Q.format(name.rsplit(".", 1)[-1]) if name else LIST_TABLES_Q
+    )
+    payload, early = await _answer(ctx, question, workspace_id)
+    if early is not None:
+        return early
+    if not isinstance(payload, dict) or payload.get("type") not in _CATALOG_TYPES:
+        # FactQL answered something else. Say so: never pass a different
+        # answer off as the list.
+        reason = None
+        if isinstance(payload, dict) and payload.get("result") == "error":
+            reason = payload.get("error") or payload.get("explanation")
+        return {"result": "error", "reason": reason or NOT_CATALOG}
+    out = _catalog(payload)
+    if name:
+        found = out.pop("table", None)
+        # A qualified name must come back as itself: `orders` alone also
+        # matches another schema's `orders`.
+        if found and (
+            "." not in name or str(found.get("name") or "").lower() == name.lower()
+        ):
+            return {"table": found}
+        if payload.get("suggestions"):
+            out["suggestions"] = payload["suggestions"]
+        return {
+            "result": "not_found",
+            "message": (
+                f"There is no table called `{name}` here. Call `list_tables` "
+                "with no `table` to see the names."
+            ),
+            **out,
+        }
+    if not out.get("tables"):
+        return {"tables": [], "note": NO_TABLES}
+    return out
 
 
 def main() -> None:
