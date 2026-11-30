@@ -235,3 +235,139 @@ def test_whoami_says_whether_there_is_data(monkeypatch):
         "result": "email_unverified",
         "message": MESSAGES["email_unverified"],
     }
+
+
+# --- list_tables, and the labels every tool carries --------------------------
+
+CATALOG = {
+    "type": "catalog",
+    "result": "success",
+    "tables": [
+        {"name": "public.film", "summary": "Films", "embedded": True},
+        {"name": "public.actor", "business_name": "Actors"},
+    ],
+    "explanation": "You have 2 table(s).",
+}
+LISTED = [
+    {"name": "public.film", "summary": "Films"},
+    {"name": "public.actor", "business_name": "Actors"},
+]
+DETAIL = {
+    "type": "catalog_table_detail",
+    "result": "success",
+    "table": {
+        "name": "public.film",
+        "grain": "one row per film",
+        "columns": [{"name": "rating", "data_type": "text", "sample_values": ["PG"]}],
+    },
+}
+FILM = {
+    "name": "public.film",
+    "grain": "one row per film",
+    "columns": [{"name": "rating", "data_type": "text"}],
+}
+
+
+def _tables(monkeypatch, args, reply):
+    """Call `list_tables` against a fake FactQL. Returns (result, bodies sent)."""
+    from mcp import Client
+
+    monkeypatch.setenv("FACTQL_API_KEY", "test")
+    monkeypatch.delenv("FACTQL_WORKSPACE_ID", raising=False)
+    sent = []
+
+    async def fake_query(body):
+        sent.append(body)
+        return (
+            reply
+            if isinstance(reply, httpx.Response)
+            else httpx.Response(200, json=reply)
+        )
+
+    monkeypatch.setattr(srv, "_post_query", fake_query)
+
+    async def run():
+        async with Client(srv.server) as c:
+            return await c.call_tool("list_tables", args)
+
+    res = asyncio.run(run())
+    assert not res.is_error
+    return json.loads(res.content[0].text), sent
+
+
+def test_every_tool_has_a_title_and_says_it_only_reads(monkeypatch):
+    from mcp import Client
+
+    monkeypatch.setenv("FACTQL_API_KEY", "test")
+
+    async def run():
+        async with Client(srv.server) as c:
+            return (await c.list_tools()).tools
+
+    tools = {t.name: t for t in asyncio.run(run())}
+    assert set(tools) == {"whoami", "ask", "list_tables"}
+    for tool in tools.values():
+        # As sent to the client: `readOnlyHint` is the name clients read.
+        notes = tool.model_dump(by_alias=True)["annotations"]
+        assert tool.title and notes["title"] == tool.title
+        assert notes["readOnlyHint"] is True and notes["destructiveHint"] is False
+    assert set(tools["list_tables"].input_schema["properties"]) == {
+        "workspace_id",
+        "table",
+    }
+
+
+def test_list_tables_asks_factql_for_the_catalogue(monkeypatch):
+    out, sent = _tables(monkeypatch, {"workspace_id": "ws-1"}, CATALOG)
+    assert out == {"tables": LISTED}
+    assert sent == [{"q": "What tables are available?", "workspace_id": "ws-1"}]
+
+
+def test_list_tables_describes_one_table(monkeypatch):
+    out, sent = _tables(monkeypatch, {"table": "Public.Film"}, DETAIL)
+    assert out == {"table": FILM}
+    # Only the name's last part is put into the question.
+    assert sent == [{"q": "What columns are in Film?"}]
+
+
+def test_list_tables_says_when_there_is_no_such_table(monkeypatch):
+    # FactQL answers an unknown name with the list and the asker's word.
+    missing = {**CATALOG, "target_not_found": "flim", "suggestions": ["public.film"]}
+    out, _ = _tables(monkeypatch, {"table": "flim"}, missing)
+    assert out["result"] == "not_found" and "`flim`" in out["message"]
+    assert out["suggestions"] == ["public.film"] and out["tables"] == LISTED
+
+    # Another schema's table of the same name is not the one asked for.
+    out, _ = _tables(monkeypatch, {"table": "archive.film"}, DETAIL)
+    assert out["result"] == "not_found" and "table" not in out
+
+    # Anything but a plain name is refused here and never reaches FactQL.
+    for bad in ("film; drop table film", "the film table", "a.b.c.d", "1st"):
+        out, sent = _tables(monkeypatch, {"table": bad}, DETAIL)
+        assert out["result"] == "not_found" and sent == []
+
+
+def test_list_tables_never_passes_another_answer_off_as_the_list(monkeypatch):
+    other = {
+        "result": "success",
+        "answer": "42",
+        "data": {"columns": ["n"], "rows": [[4]]},
+    }
+    for args in ({}, {"table": "film"}):
+        out, _ = _tables(monkeypatch, args, other)
+        assert out == {"result": "error", "reason": srv.NOT_CATALOG}
+    declined = {"result": "error", "kind": "decline", "error": "No table holds churn."}
+    out, _ = _tables(monkeypatch, {}, declined)
+    assert out == {"result": "error", "reason": "No table holds churn."}
+
+
+@pytest.mark.parametrize("code", list(STATES))
+def test_list_tables_explains_each_setup_state(monkeypatch, code):
+    out, _ = _tables(monkeypatch, {}, STATES[code])
+    assert out == {"result": code, "message": MESSAGES[code]}
+
+
+def test_an_empty_table_list_says_what_to_do(monkeypatch):
+    empty = {"type": "catalog", "result": "success", "tables": []}
+    out, _ = _tables(monkeypatch, {}, empty)
+    assert out == {"tables": [], "note": srv.NO_TABLES}

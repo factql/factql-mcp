@@ -82,8 +82,9 @@ claude mcp add factql -e FACTQL_API_KEY=fl_live_... -- uvx factql-mcp
 
 - `whoami()` — the tenant, plan, and workspaces this key can query, and `has_data`: whether anything is connected yet.
 - `ask(question, workspace_id?, locale?)` — the answer, the query that ran, and up to 50 rows. A `needs_clarification` result means the question was too vague; ask the user and call again with the detail. A `declined` result means FactQL couldn't verify an answer and gave none rather than guess; the `reason` says why. An `error` result is a real failure, also with a `reason`. `locale` is `en-GB` or `en-US`.
+- `list_tables(workspace_id?, table?)` — the tables this key can ask about: each one's name, business name and summary (the first 100). With `table`, one table's columns, grain, primary key and joins. An unknown `table` gives a `not_found` result with the list of names. Each call counts as one question.
 
-When FactQL can't answer yet, `ask` returns one of these, with a `message` saying what to do next:
+When FactQL can't answer yet, `ask` and `list_tables` return one of these, with a `message` saying what to do next:
 
 | `result` | `message` |
 |---|---|
@@ -96,7 +97,7 @@ Each `ask` is stateless: the MCP client carries the conversation, so a follow-up
 
 ## Safety
 
-FactQL only runs read-only `SELECT` queries, under a statement timeout, and only against the tables your admin has described to it (inside a workspace, only that workspace's tables). The key's permissions decide what it can see; this server adds nothing on top.
+FactQL only runs read-only `SELECT` queries, under a statement timeout, and only against the tables your admin has described to it (inside a workspace, only that workspace's tables). The key's permissions decide what it can see; this server adds nothing on top. Every tool is marked read-only (`readOnlyHint`), for clients that show that before they run a tool.
 
 ## Development
 
